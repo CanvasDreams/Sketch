@@ -1,0 +1,4 @@
+streamlit
+httpx
+Pillow
+python-dotenv

@@ -1,0 +1,10 @@
+.env
+.venv/
+.ruff_cache/
+__pycache__/
+.streamlit/
+*.pyc
+app_data/
+.streamlit/secrets.toml
+tasks/
+UV_Local_Setup_Guide.txt

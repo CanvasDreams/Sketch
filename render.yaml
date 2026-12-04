@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: sketch-studio
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run app.py --server.address 0.0.0.0 --server.port $PORT --server.headless true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.11
+      - key: REQUIRE_PASSWORD
+        value: "true"
+      - key: APP_PASSWORD
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: OPENAI_IMAGE_MODEL
+        value: gpt-image-1.5
+      - key: GOOGLE_IMAGE_MODEL
+        value: gemini-3.1-flash-image
+      - key: OPENAI_QUALITY
+        value: low
+      - key: GOOGLE_IMAGE_SIZE
+        value: 1K
+      - key: APP_DATA_DIR
+        value: app_data
