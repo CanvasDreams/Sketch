@@ -223,6 +223,18 @@ with st.sidebar:
             "Group portrait, side by side",
         ])
 
+    # 7. Client instructions (sidebar)
+    st.subheader("Client instructions")
+    face_notes = st.text_area(
+        "Face, skin & style notes",
+        placeholder=(
+            "e.g. Face is too dark — keep skin tone natural and match the original face exactly. "
+            "Face should be brighter. Skin colour must match the photo."
+        ),
+        help="Write any instructions about face tone, skin colour, or style adjustments here.",
+        label_visibility="collapsed",
+    )
+
     n_hint = max(style_info["min_photos"], 1)
     st.caption(cost_preview_text(provider, model, resolution, n_hint, pricing_data))
     st.divider()
@@ -268,6 +280,80 @@ def _run_generation(settings_, provider_, style_key_, style_info_,
                 st.success(f"{sc}/{len(results)} done.")
             # ── Tabs ────────────────────────────────────────────────────────────
 create_tab, history_tab = st.tabs(["Create sketch", "Saved history"])
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Helpers (defined before create_tab so buttons can reference them)
+# ══════════════════════════════════════════════════════════════════════
+
+def _save_all_results(settings_, results_, photos_):
+    saved = 0
+    for res in results_:
+        if res["success"] and res["image"]:
+            try:
+                pi = res.get("photo_index", 0)
+                pf = photos_[pi] if pi < len(photos_) else photos_[0]
+                pb = prepare_image(pf.getvalue() if hasattr(pf, "getvalue") else pf)
+                fake = {"image": res["image"], "metadata": res["metadata"]}
+                meta = save_result(settings_.data_dir, fake, [pb], res.get("photo_name", "photo"))
+                res["metadata"] = meta
+                saved += 1
+            except (OSError, ValueError) as e:
+                st.warning(f"Could not save {res.get('photo_name', '')}: {e}")
+    st.success(f"Saved {saved} result(s).")
+    st.rerun()
+
+
+def _retry_failed(settings_, provider_, style_key_, style_info_,
+                  photos_, refs_, bg_upload_, canvas_info_, resolution_,
+                  palette_instruction_, bg_instruction_,
+                  painting_style_, caricature_level_, collage_layout_,
+                  collage_gap_, collage_background_, combine_layout_,
+                  notes_, merge_mode_):
+    existing = st.session_state.get("latest_results", [])
+    new_results = []
+    for res in existing:
+        if res["success"]:
+            new_results.append(res)
+        else:
+            pi = res.get("photo_index", 0)
+            if pi < len(photos_) and not merge_mode_:
+                single = [photos_[pi]]
+                retry = process_batch(
+                    settings_, provider_, style_key_, single, refs_, style_info_,
+                    canvas_info_, resolution_, palette_instruction_,
+                    bg_instruction_, {
+                        "painting_style": painting_style_,
+                        "caricature_level": caricature_level_,
+                        "collage_layout": collage_layout_,
+                        "collage_gap": collage_gap_,
+                        "collage_background": collage_background_,
+                        "combine_layout": combine_layout_,
+                    },
+                )
+                new_results.extend(retry)
+            else:
+                new_results.append(res)
+    st.session_state.latest_results = new_results
+    st.success("Retry done.")
+    st.rerun()
+
+
+def _offer_zip_download(successful_):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for idx, res in enumerate(successful_):
+            name = res.get("photo_name", f"sketch_{idx+1}")
+            zf.writestr(f"{name}.png", res["image"])
+            zf.writestr(
+                f"{name}_metadata.json",
+                json.dumps(res["metadata"], indent=2, ensure_ascii=False),
+            )
+    buf.seek(0)
+    st.download_button(
+        "📦 Download all as ZIP", buf, "sketches.zip", "application/zip",
+        use_container_width=True,
+    )
 
 with create_tab:
     col_left, col_right = st.columns([1, 1], gap="large")
@@ -319,7 +405,13 @@ with create_tab:
         "Additional corrections (optional)",
         placeholder="e.g. simplify hair ribbons and preserve the hand tattoo.",
     )
-    canvas_info["notes"] = notes
+    # Merge sidebar face_notes with additional corrections
+    if face_notes and notes:
+        canvas_info["notes"] = face_notes + "\n" + notes
+    elif face_notes:
+        canvas_info["notes"] = face_notes
+    else:
+        canvas_info["notes"] = notes
 
     total_img = len(photos) + len(refs) + (1 if bg_upload else 0)
     if photos:
@@ -500,75 +592,3 @@ with history_tab:
                 st.error("Cannot open this record.")
 
 
-# ══════════════════════════════════════════════════════════════════════
-# Helpers
-# ══════════════════════════════════════════════════════════════════════
-
-def _save_all_results(settings_, results_, photos_):
-    saved = 0
-    for res in results_:
-        if res["success"] and res["image"]:
-            try:
-                pi = res.get("photo_index", 0)
-                pf = photos_[pi] if pi < len(photos_) else photos_[0]
-                pb = prepare_image(pf.getvalue() if hasattr(pf, "getvalue") else pf)
-                fake = {"image": res["image"], "metadata": res["metadata"]}
-                meta = save_result(settings_.data_dir, fake, [pb], res.get("photo_name", "photo"))
-                res["metadata"] = meta
-                saved += 1
-            except (OSError, ValueError) as e:
-                st.warning(f"Could not save {res.get('photo_name', '')}: {e}")
-    st.success(f"Saved {saved} result(s).")
-    st.rerun()
-
-
-def _retry_failed(settings_, provider_, style_key_, style_info_,
-                  photos_, refs_, bg_upload_, canvas_info_, resolution_,
-                  palette_instruction_, bg_instruction_,
-                  painting_style_, caricature_level_, collage_layout_,
-                  collage_gap_, collage_background_, combine_layout_,
-                  notes_, merge_mode_):
-    existing = st.session_state.get("latest_results", [])
-    new_results = []
-    for res in existing:
-        if res["success"]:
-            new_results.append(res)
-        else:
-            pi = res.get("photo_index", 0)
-            if pi < len(photos_) and not merge_mode_:
-                single = [photos_[pi]]
-                retry = process_batch(
-                    settings_, provider_, style_key_, single, refs_, style_info_,
-                    canvas_info_, resolution_, palette_instruction_,
-                    bg_instruction_, {
-                        "painting_style": painting_style_,
-                        "caricature_level": caricature_level_,
-                        "collage_layout": collage_layout_,
-                        "collage_gap": collage_gap_,
-                        "collage_background": collage_background_,
-                        "combine_layout": combine_layout_,
-                    },
-                )
-                new_results.extend(retry)
-            else:
-                new_results.append(res)
-    st.session_state.latest_results = new_results
-    st.success("Retry done.")
-    st.rerun()
-
-
-def _offer_zip_download(successful_):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for idx, res in enumerate(successful_):
-            name = res.get("photo_name", f"sketch_{idx+1}")
-            zf.writestr(f"{name}.png", res["image"])
-            zf.writestr(
-                f"{name}_metadata.json",
-                json.dumps(res["metadata"], indent=2, ensure_ascii=False),
-            )
-    buf.seek(0)
-    st.download_button(
-        "📦 Download all as ZIP", buf, "sketches.zip", "application/zip",
-        use_container_width=True,
-    )

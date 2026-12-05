@@ -8,3 +8,4 @@ app_data/
 .streamlit/secrets.toml
 tasks/
 UV_Local_Setup_Guide.txt
+test_images/
