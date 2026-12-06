@@ -272,6 +272,12 @@ with st.sidebar:
     _params_hash = hash(_params_tuple)
     _editor_key = "prompt_editor"
 
+    # Handle pending reset BEFORE widget is created
+    if st.session_state.pop("_reset_prompt", False):
+        reset_custom_prompt(style_key)
+        _saved_custom = None
+        st.session_state[_editor_key] = _default_prompt_preview
+
     if st.session_state.get("_prompt_params_hash") != _params_hash:
         st.session_state["_prompt_params_hash"] = _params_hash
         st.session_state[_editor_key] = _saved_custom or _default_prompt_preview
@@ -294,14 +300,12 @@ with st.sidebar:
         if st.button("💾 Save", use_container_width=True):
             if _current_prompt.strip():
                 save_custom_prompt(style_key, _current_prompt.strip())
-                st.success("Saved!")
                 st.rerun()
             else:
                 st.warning("Prompt cannot be empty.")
     with col_rs:
         if st.button("↩️ Default", use_container_width=True):
-            reset_custom_prompt(style_key)
-            st.session_state[_editor_key] = _default_prompt_preview
+            st.session_state["_reset_prompt"] = True
             st.rerun()
     with col_dl:
         _active = _saved_custom or _default_prompt_preview
