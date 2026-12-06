@@ -15,7 +15,7 @@ from config import get_settings
 from models.common import GenerationError
 from services.auth import authenticate
 from services.images import prepare_image, has_alpha
-from services.prompts import build_prompt
+from services.prompts import build_prompt, load_custom_prompt, save_custom_prompt, reset_custom_prompt
 from services.generation import generate_single
 from services.storage import save_result, list_records, read_file, delete_record, delete_batch
 from services.ui import render_result
@@ -235,6 +235,87 @@ with st.sidebar:
         label_visibility="collapsed",
     )
 
+    # 8. Custom Prompt Management
+    st.subheader("Prompt Settings")
+    _default_prompt_preview = build_prompt(
+        style_key,
+        aspect_ratio=canvas_info.get("provider_ratio") or "3:4",
+        target_ratio=canvas_info.get("target_ratio", 0.75),
+        canvas_note_text=canvas_info.get("canvas_note", ""),
+        palette_instruction=palette_instruction,
+        subject_notes=face_notes or "None. Preserve the original subjects faithfully.",
+        background_instruction=bg_instruction,
+        painting_style=painting_style,
+        caricature_level=caricature_level,
+        collage_layout=collage_layout,
+        collage_gap=collage_gap,
+        collage_background=collage_background,
+        combine_layout=combine_layout,
+        n=1,
+        index=1,
+    )
+    _saved_custom = load_custom_prompt(style_key)
+    _params_tuple = (
+        style_key,
+        canvas_info.get("provider_ratio") or "3:4",
+        canvas_info.get("canvas_note", ""),
+        palette_instruction,
+        face_notes,
+        bg_instruction,
+        painting_style,
+        caricature_level,
+        collage_layout,
+        collage_gap,
+        collage_background,
+        combine_layout,
+    )
+    _params_hash = hash(_params_tuple)
+    _editor_key = "prompt_editor"
+
+    if st.session_state.get("_prompt_params_hash") != _params_hash:
+        st.session_state["_prompt_params_hash"] = _params_hash
+        st.session_state[_editor_key] = _saved_custom or _default_prompt_preview
+
+    if _saved_custom:
+        st.markdown("✅ **Custom prompt active**")
+    else:
+        st.markdown("ℹ️ **Default prompt active**")
+
+    st.text_area(
+        "Prompt",
+        key=_editor_key,
+        height=200,
+        label_visibility="collapsed",
+    )
+    _current_prompt = st.session_state.get(_editor_key, "")
+
+    col_sv, col_rs, col_dl = st.columns(3)
+    with col_sv:
+        if st.button("💾 Save", use_container_width=True):
+            if _current_prompt.strip():
+                save_custom_prompt(style_key, _current_prompt.strip())
+                st.success("Saved!")
+                st.rerun()
+            else:
+                st.warning("Prompt cannot be empty.")
+    with col_rs:
+        if st.button("↩️ Default", use_container_width=True):
+            reset_custom_prompt(style_key)
+            st.session_state[_editor_key] = _default_prompt_preview
+            st.rerun()
+    with col_dl:
+        _active = _saved_custom or _default_prompt_preview
+        st.download_button(
+            "📥 .txt",
+            data=_active,
+            file_name=f"prompt_{style_key}.txt",
+            mime="text/plain",
+            use_container_width=True,
+        )
+    st.caption("Edits take effect after clicking Save.")
+
+    _custom_prompt_for_gen = _saved_custom
+
     n_hint = max(style_info["min_photos"], 1)
     st.caption(cost_preview_text(provider, model, resolution, n_hint, pricing_data))
     st.divider()
@@ -246,7 +327,7 @@ def _run_generation(settings_, provider_, style_key_, style_info_,
                     palette_instruction_, bg_instruction_,
                     painting_style_, caricature_level_, collage_layout_,
                     collage_gap_, collage_background_, combine_layout_,
-                    notes_, merge_mode_, pricing_data_):
+                    notes_, merge_mode_, pricing_data_, custom_prompt_=None):
     style_opts = {
         "painting_style": painting_style_,
         "caricature_level": caricature_level_,
@@ -260,7 +341,7 @@ def _run_generation(settings_, provider_, style_key_, style_info_,
             results = process_merge(
                 settings_, provider_, style_key_, photos_, refs_, style_info_,
                 canvas_info_, resolution_, palette_instruction_,
-                bg_instruction_, style_opts,
+                bg_instruction_, style_opts, custom_prompt=custom_prompt_,
             )
             st.session_state.latest_results = [results]
             if results["success"]:
@@ -271,7 +352,7 @@ def _run_generation(settings_, provider_, style_key_, style_info_,
             results = process_batch(
                 settings_, provider_, style_key_, photos_, refs_, style_info_,
                 canvas_info_, resolution_, palette_instruction_,
-                bg_instruction_, style_opts,
+                bg_instruction_, style_opts, custom_prompt=custom_prompt_,
             )
             st.session_state.latest_results = results
             sc = sum(1 for r in results if r["success"])
@@ -309,7 +390,7 @@ def _retry_failed(settings_, provider_, style_key_, style_info_,
                   palette_instruction_, bg_instruction_,
                   painting_style_, caricature_level_, collage_layout_,
                   collage_gap_, collage_background_, combine_layout_,
-                  notes_, merge_mode_):
+                  notes_, merge_mode_, custom_prompt_=None):
     existing = st.session_state.get("latest_results", [])
     new_results = []
     for res in existing:
@@ -330,6 +411,7 @@ def _retry_failed(settings_, provider_, style_key_, style_info_,
                         "collage_background": collage_background_,
                         "combine_layout": combine_layout_,
                     },
+                    custom_prompt=custom_prompt_,
                 )
                 new_results.extend(retry)
             else:
@@ -458,6 +540,7 @@ with create_tab:
                     painting_style, caricature_level, collage_layout,
                     collage_gap, collage_background, combine_layout,
                     notes, merge_mode, pricing_data,
+                    custom_prompt_=_custom_prompt_for_gen,
                 )
 
     if "latest_results" in st.session_state:
@@ -494,7 +577,7 @@ with create_tab:
                     palette_instruction, bg_instruction,
                     painting_style, caricature_level, collage_layout,
                     collage_gap, collage_background, combine_layout,
-                    notes, merge_mode,
+                    notes, merge_mode, custom_prompt_=_custom_prompt_for_gen,
                 )
 
         successful = [r for r in results if r["success"] and r["image"]]

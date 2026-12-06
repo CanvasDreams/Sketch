@@ -15,11 +15,14 @@ from services.canvas import fit_to_ratio
 
 def process_batch(settings, provider, style_key, photos, refs, style_info,
                   canvas_info, resolution, palette_instruction,
-                  background_instruction, style_options):
+                  background_instruction, style_options, custom_prompt=None):
     """
     Process a batch of photos sequentially for per_photo styles.
     Returns a list of result dicts with success/error status.
     Failed items do NOT stop the rest; no auto-retry.
+
+    If *custom_prompt* is provided (non-empty string) it is used directly
+    instead of calling build_prompt().
     """
     batch_id = uuid4().hex
     results = []
@@ -35,23 +38,26 @@ def process_batch(settings, provider, style_key, photos, refs, style_info,
                 ref_bytes = ref.getvalue() if hasattr(ref, "getvalue") else ref
                 inputs.append(prepare_image(ref_bytes))
 
-            prompt = build_prompt(
-                style_key,
-                aspect_ratio=canvas_info.get("provider_ratio") or "3:4",
-                target_ratio=canvas_info.get("target_ratio", 0.75),
-                canvas_note_text=canvas_info.get("canvas_note", ""),
-                palette_instruction=palette_instruction,
-                subject_notes=canvas_info.get("notes", ""),
-                background_instruction=background_instruction,
-                painting_style=style_options.get("painting_style", ""),
-                caricature_level=style_options.get("caricature_level", "medium"),
-                collage_layout=style_options.get("collage_layout", ""),
-                collage_gap=style_options.get("collage_gap", ""),
-                collage_background=style_options.get("collage_background", ""),
-                combine_layout=style_options.get("combine_layout", ""),
-                n=1,
-                index=i + 1,
-            )
+            if custom_prompt:
+                prompt = custom_prompt
+            else:
+                prompt = build_prompt(
+                    style_key,
+                    aspect_ratio=canvas_info.get("provider_ratio") or "3:4",
+                    target_ratio=canvas_info.get("target_ratio", 0.75),
+                    canvas_note_text=canvas_info.get("canvas_note", ""),
+                    palette_instruction=palette_instruction,
+                    subject_notes=canvas_info.get("notes", ""),
+                    background_instruction=background_instruction,
+                    painting_style=style_options.get("painting_style", ""),
+                    caricature_level=style_options.get("caricature_level", "medium"),
+                    collage_layout=style_options.get("collage_layout", ""),
+                    collage_gap=style_options.get("collage_gap", ""),
+                    collage_background=style_options.get("collage_background", ""),
+                    combine_layout=style_options.get("combine_layout", ""),
+                    n=1,
+                    index=i + 1,
+                )
 
             gen_request = {
                 "prompt": prompt,
@@ -129,10 +135,13 @@ def process_batch(settings, provider, style_key, photos, refs, style_info,
 
 def process_merge(settings, provider, style_key, photos, refs, style_info,
                   canvas_info, resolution, palette_instruction,
-                  background_instruction, style_options):
+                  background_instruction, style_options, custom_prompt=None):
     """
     Process all photos in ONE request (merge/collage styles).
     Returns a single result dict.
+
+    If *custom_prompt* is provided (non-empty string) it is used directly
+    instead of calling build_prompt().
     """
     batch_id = uuid4().hex
 
@@ -147,23 +156,26 @@ def process_merge(settings, provider, style_key, photos, refs, style_info,
 
         n_photos = len(photos)
 
-        prompt = build_prompt(
-            style_key,
-            aspect_ratio=canvas_info.get("provider_ratio") or "3:4",
-            target_ratio=canvas_info.get("target_ratio", 0.75),
-            canvas_note_text=canvas_info.get("canvas_note", ""),
-            palette_instruction=palette_instruction,
-            subject_notes=canvas_info.get("notes", ""),
-            background_instruction=background_instruction,
-            painting_style=style_options.get("painting_style", ""),
-            caricature_level=style_options.get("caricature_level", "medium"),
-            collage_layout=style_options.get("collage_layout", "Auto"),
-            collage_gap=style_options.get("collage_gap", "Small"),
-            collage_background=style_options.get("collage_background", "White"),
-            combine_layout=style_options.get("combine_layout", "Group portrait, natural arrangement"),
-            n=n_photos,
-            index=0,
-        )
+        if custom_prompt:
+            prompt = custom_prompt
+        else:
+            prompt = build_prompt(
+                style_key,
+                aspect_ratio=canvas_info.get("provider_ratio") or "3:4",
+                target_ratio=canvas_info.get("target_ratio", 0.75),
+                canvas_note_text=canvas_info.get("canvas_note", ""),
+                palette_instruction=palette_instruction,
+                subject_notes=canvas_info.get("notes", ""),
+                background_instruction=background_instruction,
+                painting_style=style_options.get("painting_style", ""),
+                caricature_level=style_options.get("caricature_level", "medium"),
+                collage_layout=style_options.get("collage_layout", "Auto"),
+                collage_gap=style_options.get("collage_gap", "Small"),
+                collage_background=style_options.get("collage_background", "White"),
+                combine_layout=style_options.get("combine_layout", "Group portrait, natural arrangement"),
+                n=n_photos,
+                index=0,
+            )
 
         gen_request = {
             "prompt": prompt,

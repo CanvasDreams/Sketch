@@ -4,11 +4,65 @@ Reads the style-specific prompt file and fills all placeholders.
 Tolerates missing placeholders — leaves no literal {...} behind.
 """
 
+import json
 from pathlib import Path
 
 PROMPT_DIR = Path(__file__).resolve().parents[1] / "prompts"
 PROMPT_FILE = Path(__file__).resolve().parents[1] / "prompts" / "portrait.txt"
 
+# ── Custom prompt persistence ──────────────────────────────────────
+CUSTOM_PROMPTS_DIR = Path(__file__).resolve().parents[1] / "app_data" / "custom_prompts"
+
+
+def _ensure_custom_dir() -> None:
+    CUSTOM_PROMPTS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _custom_prompt_path(style_key: str) -> Path:
+    return CUSTOM_PROMPTS_DIR / f"{style_key}.json"
+
+
+def load_custom_prompt(style_key: str) -> str | None:
+    """
+    Return the saved custom prompt for *style_key*, or None if none exists.
+    """
+    path = _custom_prompt_path(style_key)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        text = data.get("prompt", "").strip()
+        return text if text else None
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def save_custom_prompt(style_key: str, text: str) -> None:
+    """
+    Persist *text* as the custom prompt for *style_key*.
+    """
+    _ensure_custom_dir()
+    _custom_prompt_path(style_key).write_text(
+        json.dumps({"style_key": style_key, "prompt": text.strip()}, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def reset_custom_prompt(style_key: str) -> None:
+    """
+    Delete the saved custom prompt for *style_key* (if any).
+    """
+    path = _custom_prompt_path(style_key)
+    if path.exists():
+        path.unlink()
+
+
+def has_custom_prompt(style_key: str) -> bool:
+    """Quick check — does a custom prompt file exist for this style?"""
+    return _custom_prompt_path(style_key).exists()
+
+
+# ── Prompt building ────────────────────────────────────────────────
 
 def build_prompt(style_key: str = "portrait", **kwargs):
     """
