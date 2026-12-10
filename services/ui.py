@@ -7,7 +7,7 @@ import json
 import streamlit as st
 
 
-def render_result(image, metadata, key):
+def render_result(image, metadata, key, filename_hint=None):
     left, right = st.columns([2, 1], gap="large")
     with left:
         st.image(image, use_container_width=True)
@@ -46,8 +46,16 @@ def render_result(image, metadata, key):
         st.caption("Estimate, not an invoice. Check provider billing for the actual charge.")
         st.caption(f"{metadata.get('provider', '')} / {metadata.get('model', '')}")
         st.caption(metadata.get("created_at", ""))
+        _dl_name = filename_hint or "sketch"
+        # Always use .png extension (output is always PNG)
+        import os as _os
+        _base, _ext = _os.path.splitext(_dl_name)
+        if _ext.lower() in (".jpg", ".jpeg", ".webp", ".png"):
+            _dl_name = _base + ".png"
+        elif not _ext:
+            _dl_name += ".png"
         st.download_button(
-            "Download sketch PNG", image, "sketch.png", "image/png",
+            "Download sketch PNG", image, _dl_name, "image/png",
             key=f"png-{key}", use_container_width=True,
         )
         st.download_button(

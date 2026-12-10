@@ -11,11 +11,13 @@ from services.images import prepare_image
 from services.prompts import build_prompt
 from services.generation import generate_single
 from services.canvas import fit_to_ratio
+from services.frame import apply_frame_extension
 
 
 def process_batch(settings, provider, style_key, photos, refs, style_info,
                   canvas_info, resolution, palette_instruction,
-                  background_instruction, style_options, custom_prompt=None):
+                  background_instruction, style_options, custom_prompt=None,
+                  frame_config=None):
     """
     Process a batch of photos sequentially for per_photo styles.
     Returns a list of result dicts with success/error status.
@@ -82,6 +84,30 @@ def process_batch(settings, provider, style_key, photos, refs, style_info,
                 result["metadata"]["dimensions"] = list(size)
                 result["metadata"]["fit_applied"] = fit_mode
 
+            # Always save original so client can adjust/add frame after generation
+            result["original_image"] = result["image"]
+
+            # Apply frame extension if enabled
+            if frame_config and frame_config.get("enabled"):
+                try:
+                    framed, new_size = apply_frame_extension(
+                        result["image"],
+                        canvas_info.get("width_cm", 50),
+                        canvas_info.get("height_cm", 70),
+                        frame_width_cm=frame_config.get("frame_width_cm", 5.0),
+                        fill_mode=frame_config.get("fill_mode", "color"),
+                        fill_color=tuple(frame_config.get("fill_color", [192, 192, 192])),
+                    )
+                    result["image"] = framed
+                    result["metadata"]["dimensions"] = list(new_size)
+                    result["metadata"]["frame_applied"] = True
+                    result["metadata"]["frame_width_cm"] = frame_config.get("frame_width_cm", 5.0)
+                    result["metadata"]["frame_fill_mode"] = frame_config.get("fill_mode", "color")
+                    result["metadata"]["frame_fill_color"] = frame_config.get("fill_color", [192, 192, 192])
+                except (ValueError, OSError) as exc:
+                    result["metadata"]["frame_applied"] = False
+                    result["metadata"]["frame_error"] = str(exc)
+
             meta = result["metadata"]
             meta["batch_id"] = batch_id
             meta["batch_index"] = i
@@ -135,7 +161,8 @@ def process_batch(settings, provider, style_key, photos, refs, style_info,
 
 def process_merge(settings, provider, style_key, photos, refs, style_info,
                   canvas_info, resolution, palette_instruction,
-                  background_instruction, style_options, custom_prompt=None):
+                  background_instruction, style_options, custom_prompt=None,
+                  frame_config=None):
     """
     Process all photos in ONE request (merge/collage styles).
     Returns a single result dict.
@@ -198,6 +225,30 @@ def process_merge(settings, provider, style_key, photos, refs, style_info,
             result["image"] = fitted
             result["metadata"]["dimensions"] = list(size)
             result["metadata"]["fit_applied"] = fit_mode
+
+        # Always save original so client can adjust/add frame after generation
+        result["original_image"] = result["image"]
+
+        # Apply frame extension if enabled
+        if frame_config and frame_config.get("enabled"):
+            try:
+                framed, new_size = apply_frame_extension(
+                    result["image"],
+                    canvas_info.get("width_cm", 50),
+                    canvas_info.get("height_cm", 70),
+                    frame_width_cm=frame_config.get("frame_width_cm", 5.0),
+                    fill_mode=frame_config.get("fill_mode", "color"),
+                    fill_color=tuple(frame_config.get("fill_color", [192, 192, 192])),
+                )
+                result["image"] = framed
+                result["metadata"]["dimensions"] = list(new_size)
+                result["metadata"]["frame_applied"] = True
+                result["metadata"]["frame_width_cm"] = frame_config.get("frame_width_cm", 5.0)
+                result["metadata"]["frame_fill_mode"] = frame_config.get("fill_mode", "color")
+                result["metadata"]["frame_fill_color"] = frame_config.get("fill_color", [192, 192, 192])
+            except (ValueError, OSError) as exc:
+                result["metadata"]["frame_applied"] = False
+                result["metadata"]["frame_error"] = str(exc)
 
         meta = result["metadata"]
         meta["batch_id"] = batch_id

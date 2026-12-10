@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import httpx
 from models import openai_image, google_image
 from models.common import GenerationError
-from services.images import normalize_output
+from services.images import normalize_output, prepare_image
 from services.pricing import estimate_cost
 
 
@@ -77,3 +77,38 @@ def generate_single(settings, provider, req):
             "reference_count": len(req["images"]) - 1,
         },
     }
+
+
+def generate_edit(settings, provider, existing_image_bytes, edit_instruction,
+                   original_prompt="", provider_ratio="3:4", provider_size=None,
+                   resolution="1K"):
+    """
+    Edit an already-generated image by sending it back to the AI
+    with a text edit instruction.
+
+    Parameters
+    ----------
+    existing_image_bytes : PNG bytes of the generated image.
+    edit_instruction : str — what to change (e.g. "make the face brighter").
+    original_prompt : str — the original prompt for context.
+    provider_ratio, provider_size, resolution : generation params.
+
+    Returns
+    -------
+    Same dict as generate_single() — {image, metadata}.
+    """
+    # Build edit prompt combining original context + edit instruction
+    edit_prompt = f"EDIT the provided image as instructed.\n\nOriginal context: {original_prompt}\n\nEdit instruction: {edit_instruction}\n\nMake ONLY the requested changes. Preserve everything else exactly as in the provided image."
+
+    inputs = [prepare_image(existing_image_bytes)]
+
+    gen_request = {
+        "prompt": edit_prompt,
+        "images": inputs,
+        "provider_ratio": provider_ratio,
+        "provider_size": provider_size,
+        "provider_resolution": resolution,
+        "transparent": False,
+    }
+
+    return generate_single(settings, provider, gen_request)

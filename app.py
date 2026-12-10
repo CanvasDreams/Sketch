@@ -16,7 +16,7 @@ from models.common import GenerationError
 from services.auth import authenticate
 from services.images import prepare_image, has_alpha
 from services.prompts import build_prompt, load_custom_prompt, save_custom_prompt, reset_custom_prompt
-from services.generation import generate_single
+from services.generation import generate_single, generate_edit
 from services.storage import save_result, list_records, read_file, delete_record, delete_batch
 from services.ui import render_result
 from services.styles import STYLES, list_style_keys, style_supports_palette, is_merge_mode, validate_photo_count
@@ -29,6 +29,7 @@ from services.resolution import (
 )
 from services.palettes import build_palette_instruction, colour_check_warning
 from services.batch import process_batch, process_merge
+from services.frame import apply_frame_extension
 from services import pricing as pricing_module
 
 # ── Page setup ──────────────────────────────────────────────────────
@@ -98,6 +99,9 @@ with st.sidebar:
         "60 × 80 cm (default)": (60.0, 80.0),
         "50 × 70 cm": (50.0, 70.0),
         "70 × 100 cm": (70.0, 100.0),
+        "100 × 100 cm": (100.0, 100.0),
+        "100 × 120 cm": (100.0, 120.0),
+        "100 × 140 cm": (100.0, 140.0),
         "Custom": (None, None),
     }
     preset_label = st.selectbox("Canvas preset", list(canvas_presets.keys()))
@@ -235,7 +239,43 @@ with st.sidebar:
         label_visibility="collapsed",
     )
 
-    # 8. Custom Prompt Management
+    # 8. Frame Extension (Canvas Wrap)
+    st.subheader("Canvas Frame")
+    frame_enabled = st.checkbox("Add canvas wrap border (+5 cm each side)", value=True,
+                                 help="Extends the image by 5 cm on each side for canvas stretching.")
+    frame_config = {"enabled": False}
+    if frame_enabled:
+        frame_width = st.slider("Frame width (cm)", 2.0, 15.0, 5.0, 0.5,
+                                 help="How many cm to add on each side.")
+        fill_opt = st.radio("Border fill", ["Gray", "White", "Black", "Custom color", "Mirror edge"],
+                             index=0,
+                             help="Choose the border color or mirror edge pixels.")
+        if fill_opt == "Gray":
+            fill_color = [192, 192, 192]
+        elif fill_opt == "White":
+            fill_color = [255, 255, 255]
+        elif fill_opt == "Black":
+            fill_color = [0, 0, 0]
+        elif fill_opt == "Custom color":
+            hex_color = st.color_picker("Pick border color", "#C0C0C0")
+            fill_color = [int(hex_color[i:i+2], 16) for i in (1, 3, 5)]
+        else:
+            fill_color = [192, 192, 192]  # Mirror edge — not used but keep default
+
+        fill_mode = "mirror" if fill_opt == "Mirror edge" else "color"
+        frame_config = {
+            "enabled": True,
+            "frame_width_cm": frame_width,
+            "fill_mode": fill_mode,
+            "fill_color": fill_color,
+        }
+        st.caption(
+            f"Original canvas + {frame_width} cm on each side = "
+            f"{(canvas_info['width_cm'] or 0) + 2 * frame_width:.0f} × "
+            f"{(canvas_info['height_cm'] or 0) + 2 * frame_width:.0f} cm"
+        )
+
+    # 9. Custom Prompt Management
     st.subheader("Prompt Settings")
     _default_prompt_preview = build_prompt(
         style_key,
@@ -331,7 +371,8 @@ def _run_generation(settings_, provider_, style_key_, style_info_,
                     palette_instruction_, bg_instruction_,
                     painting_style_, caricature_level_, collage_layout_,
                     collage_gap_, collage_background_, combine_layout_,
-                    notes_, merge_mode_, pricing_data_, custom_prompt_=None):
+                    notes_, merge_mode_, pricing_data_, custom_prompt_=None,
+                    frame_config_=None):
     style_opts = {
         "painting_style": painting_style_,
         "caricature_level": caricature_level_,
@@ -346,6 +387,7 @@ def _run_generation(settings_, provider_, style_key_, style_info_,
                 settings_, provider_, style_key_, photos_, refs_, style_info_,
                 canvas_info_, resolution_, palette_instruction_,
                 bg_instruction_, style_opts, custom_prompt=custom_prompt_,
+                frame_config=frame_config_,
             )
             st.session_state.latest_results = [results]
             if results["success"]:
@@ -357,6 +399,7 @@ def _run_generation(settings_, provider_, style_key_, style_info_,
                 settings_, provider_, style_key_, photos_, refs_, style_info_,
                 canvas_info_, resolution_, palette_instruction_,
                 bg_instruction_, style_opts, custom_prompt=custom_prompt_,
+                frame_config=frame_config_,
             )
             st.session_state.latest_results = results
             sc = sum(1 for r in results if r["success"])
@@ -394,7 +437,8 @@ def _retry_failed(settings_, provider_, style_key_, style_info_,
                   palette_instruction_, bg_instruction_,
                   painting_style_, caricature_level_, collage_layout_,
                   collage_gap_, collage_background_, combine_layout_,
-                  notes_, merge_mode_, custom_prompt_=None):
+                  notes_, merge_mode_, custom_prompt_=None,
+                  frame_config_=None):
     existing = st.session_state.get("latest_results", [])
     new_results = []
     for res in existing:
@@ -416,6 +460,7 @@ def _retry_failed(settings_, provider_, style_key_, style_info_,
                         "combine_layout": combine_layout_,
                     },
                     custom_prompt=custom_prompt_,
+                    frame_config=frame_config_,
                 )
                 new_results.extend(retry)
             else:
@@ -545,6 +590,7 @@ with create_tab:
                     collage_gap, collage_background, combine_layout,
                     notes, merge_mode, pricing_data,
                     custom_prompt_=_custom_prompt_for_gen,
+                    frame_config_=frame_config,
                 )
 
     if "latest_results" in st.session_state:
@@ -553,7 +599,8 @@ with create_tab:
         st.subheader("Latest results")
         for idx, res in enumerate(results):
             if res["success"] and res["image"]:
-                render_result(res["image"], res["metadata"], f"r-{idx}")
+                render_result(res["image"], res["metadata"], f"r-{idx}",
+                           filename_hint=res.get("photo_name"))
                 pc = res["metadata"].get("palette")
                 if pc in ("silver", "gold"):
                     w = colour_check_warning(res["image"], pc)
@@ -565,11 +612,113 @@ with create_tab:
                     long_px = max(dims)
                     long_cm = max(cm["width_cm"], cm["height_cm"])
                     st.caption(ppi_note(long_px, long_cm))
+
+                # ── Frame adjustment (post-processing, no AI call) ──────
+                if res.get("original_image"):
+                    with st.expander(f"🎨 Adjust frame — {res.get('photo_name', f'result {idx+1}')}", expanded=True):
+                        fw_key = f"fw_{idx}"
+                        fc_key = f"fc_{idx}"
+                        fm_key = f"fm_{idx}"
+                        new_fw = st.slider("Frame width (cm)", 2.0, 15.0,
+                                           res["metadata"].get("frame_width_cm", 5.0),
+                                           0.5, key=fw_key)
+                        old_fc = res["metadata"].get("frame_fill_color", [192, 192, 192])
+                        old_fc_hex = f"#{old_fc[0]:02x}{old_fc[1]:02x}{old_fc[2]:02x}"
+                        new_fc_hex = st.color_picker("Frame color", old_fc_hex, key=fc_key)
+                        new_fc = [int(new_fc_hex[i:i+2], 16) for i in (1, 3, 5)]
+                        fill_opts = ["color", "mirror"]
+                        old_fm = res["metadata"].get("frame_fill_mode", "color")
+                        fm_idx = fill_opts.index(old_fm) if old_fm in fill_opts else 0
+                        new_fm = st.radio("Fill mode", ["Solid color", "Mirror edge"],
+                                          index=fm_idx, key=fm_key)
+                        new_fm_val = "mirror" if new_fm == "Mirror edge" else "color"
+                        if st.button(f"Update frame #{idx+1}", key=f"upd_frame_{idx}"):
+                            cw = cm.get("width_cm", 50)
+                            ch = cm.get("height_cm", 70)
+                            try:
+                                reframed, new_sz = apply_frame_extension(
+                                    res["original_image"],
+                                    cw, ch,
+                                    frame_width_cm=new_fw,
+                                    fill_mode=new_fm_val,
+                                    fill_color=tuple(new_fc),
+                                )
+                                res["image"] = reframed
+                                res["metadata"]["dimensions"] = list(new_sz)
+                                res["metadata"]["frame_width_cm"] = new_fw
+                                res["metadata"]["frame_fill_mode"] = new_fm_val
+                                res["metadata"]["frame_fill_color"] = new_fc
+                                st.success(f"Frame updated! New size: {new_sz[0]}x{new_sz[1]} px")
+                                st.rerun()
+                            except (ValueError, OSError) as exc:
+                                st.error(f"Frame update failed: {exc}")
+
+                # ── Edit with AI (new API call) ──────────────────────────
+                with st.expander(f"✏️ Edit with AI — {res.get('photo_name', f'result {idx+1}')}"):
+                    edit_text = st.text_area(
+                        "Describe what to change",
+                        placeholder="e.g. Make the face brighter, simplify the background, change hair colour to brown...",
+                        key=f"edit_txt_{idx}",
+                    )
+                    # Use the original unframed image for editing
+                    edit_source = res.get("original_image", res["image"])
+                    if st.button(f"Apply edit #{idx+1}", key=f"apply_edit_{idx}"):
+                        if not edit_text.strip():
+                            st.warning("Please describe what to change.")
+                        else:
+                            with st.spinner("Editing with AI — this may take a moment..."):
+                                try:
+                                    old_prompt = res["metadata"].get("prompt", "")
+                                    edit_result = generate_edit(
+                                        settings, provider, edit_source, edit_text.strip(),
+                                        original_prompt=old_prompt,
+                                        provider_ratio=canvas_info.get("provider_ratio") or "3:4",
+                                        provider_size=canvas_info.get("provider_size"),
+                                        resolution=resolution,
+                                    )
+                                    # Add the edited result as a new result
+                                    edited_meta = edit_result["metadata"]
+                                    edited_meta["photo_name"] = f"edited_{res.get('photo_name', 'sketch')}"
+                                    edited_meta["style"] = style_key
+                                    edited_meta["style_label"] = style_info["label"]
+                                    edited_meta["canvas"] = cm if cm else canvas_info
+                                    new_entry = {
+                                        "image": edit_result["image"],
+                                        "metadata": edited_meta,
+                                        "success": True,
+                                        "error": None,
+                                        "photo_index": res.get("photo_index", 0),
+                                        "photo_name": edited_meta["photo_name"],
+                                    }
+                                    results.insert(idx + 1, new_entry)
+                                    st.success("Edit complete! New result added below.")
+                                    st.rerun()
+                                except (GenerationError, ValueError) as exc:
+                                    st.error(f"Edit failed: {exc}")
+
             else:
                 st.error(f"❌ {res.get('photo_name', 'Photo')}: {res.get('error', '')}")
 
-        if st.button("💾 Save all successful results to history", type="primary"):
-            _save_all_results(settings, results, photos)
+        col_remake, col_save = st.columns(2)
+        with col_remake:
+            if st.button("🔄 Remake all", use_container_width=True):
+                if time.time() - st.session_state.get("last_attempt", 0) < 5:
+                    st.warning("Please wait a few seconds before another generation.")
+                else:
+                    st.session_state.last_attempt = time.time()
+                    _run_generation(
+                        settings, provider, style_key, style_info,
+                        photos, refs, bg_upload, canvas_info, resolution,
+                        palette_instruction, bg_instruction,
+                        painting_style, caricature_level, collage_layout,
+                        collage_gap, collage_background, combine_layout,
+                        notes, merge_mode, pricing_data,
+                        custom_prompt_=_custom_prompt_for_gen,
+                        frame_config_=frame_config,
+                    )
+        with col_save:
+            if st.button("💾 Save all successful results to history", type="primary"):
+                _save_all_results(settings, results, photos)
 
         failed = [r for r in results if not r["success"]]
         if failed:
@@ -582,6 +731,7 @@ with create_tab:
                     painting_style, caricature_level, collage_layout,
                     collage_gap, collage_background, combine_layout,
                     notes, merge_mode, custom_prompt_=_custom_prompt_for_gen,
+                    frame_config_=frame_config,
                 )
 
         successful = [r for r in results if r["success"] and r["image"]]
