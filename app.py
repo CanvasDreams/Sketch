@@ -8,6 +8,7 @@ import json
 import time
 import zipfile
 from datetime import date
+from pathlib import Path
 
 import streamlit as st
 
@@ -241,38 +242,29 @@ with st.sidebar:
 
     # 8. Frame Extension (Canvas Wrap)
     st.subheader("Canvas Frame")
-    frame_enabled = st.checkbox("Add canvas wrap border (+5 cm each side)", value=True,
-                                 help="Extends the image by 5 cm on each side for canvas stretching.")
+    frame_enabled = st.checkbox("Add canvas wrap border", value=True,
+                                 help="2cm gray outer + 3cm black inner border with logo at top.")
     frame_config = {"enabled": False}
     if frame_enabled:
-        frame_width = st.slider("Frame width (cm)", 2.0, 15.0, 5.0, 0.5,
-                                 help="How many cm to add on each side.")
-        fill_opt = st.radio("Border fill", ["Gray", "White", "Black", "Custom color", "Mirror edge"],
-                             index=0,
-                             help="Choose the border color or mirror edge pixels.")
-        if fill_opt == "Gray":
-            fill_color = [192, 192, 192]
-        elif fill_opt == "White":
-            fill_color = [255, 255, 255]
-        elif fill_opt == "Black":
-            fill_color = [0, 0, 0]
-        elif fill_opt == "Custom color":
-            hex_color = st.color_picker("Pick border color", "#C0C0C0")
-            fill_color = [int(hex_color[i:i+2], 16) for i in (1, 3, 5)]
-        else:
-            fill_color = [192, 192, 192]  # Mirror edge — not used but keep default
-
-        fill_mode = "mirror" if fill_opt == "Mirror edge" else "color"
+        st.markdown("**2cm gray** outer + **3cm black** inner border")
+        st.caption("Logo from assets/logo.png placed at top-centre.")
+        # Load logo from assets folder if available
+        _logo_bytes = None
+        _logo_path = Path(__file__).resolve().parent / "assets" / "logo.png"
+        if _logo_path.exists():
+            _logo_bytes = _logo_path.read_bytes()
         frame_config = {
             "enabled": True,
-            "frame_width_cm": frame_width,
-            "fill_mode": fill_mode,
-            "fill_color": fill_color,
+            "outer_width_cm": 2.0,
+            "inner_width_cm": 3.0,
+            "outer_color": [192, 192, 192],
+            "inner_color": [0, 0, 0],
+            "logo_bytes": _logo_bytes,
         }
         st.caption(
-            f"Original canvas + {frame_width} cm on each side = "
-            f"{(canvas_info['width_cm'] or 0) + 2 * frame_width:.0f} × "
-            f"{(canvas_info['height_cm'] or 0) + 2 * frame_width:.0f} cm"
+            f"Canvas + 5cm each side = "
+            f"{(canvas_info['width_cm'] or 0) + 10:.0f} × "
+            f"{(canvas_info['height_cm'] or 0) + 10:.0f} cm"
         )
 
     # 9. Custom Prompt Management
@@ -616,22 +608,29 @@ with create_tab:
                 # ── Frame adjustment (post-processing, no AI call) ──────
                 if res.get("original_image"):
                     with st.expander(f"🎨 Adjust frame — {res.get('photo_name', f'result {idx+1}')}", expanded=True):
-                        fw_key = f"fw_{idx}"
-                        fc_key = f"fc_{idx}"
-                        fm_key = f"fm_{idx}"
-                        new_fw = st.slider("Frame width (cm)", 2.0, 15.0,
-                                           res["metadata"].get("frame_width_cm", 5.0),
-                                           0.5, key=fw_key)
-                        old_fc = res["metadata"].get("frame_fill_color", [192, 192, 192])
-                        old_fc_hex = f"#{old_fc[0]:02x}{old_fc[1]:02x}{old_fc[2]:02x}"
-                        new_fc_hex = st.color_picker("Frame color", old_fc_hex, key=fc_key)
-                        new_fc = [int(new_fc_hex[i:i+2], 16) for i in (1, 3, 5)]
-                        fill_opts = ["color", "mirror"]
-                        old_fm = res["metadata"].get("frame_fill_mode", "color")
-                        fm_idx = fill_opts.index(old_fm) if old_fm in fill_opts else 0
-                        new_fm = st.radio("Fill mode", ["Solid color", "Mirror edge"],
-                                          index=fm_idx, key=fm_key)
-                        new_fm_val = "mirror" if new_fm == "Mirror edge" else "color"
+                        ow_key = f"ow_{idx}"
+                        iw_key = f"iw_{idx}"
+                        oc_key = f"oc_{idx}"
+                        ic_key = f"ic_{idx}"
+                        new_ow = st.slider("Outer width (cm)", 0.5, 5.0,
+                                           res["metadata"].get("outer_width_cm", 2.0),
+                                           0.5, key=ow_key)
+                        new_iw = st.slider("Inner width (cm)", 0.5, 5.0,
+                                           res["metadata"].get("inner_width_cm", 3.0),
+                                           0.5, key=iw_key)
+                        old_oc = res["metadata"].get("outer_color", [192, 192, 192])
+                        old_oc_hex = f"#{old_oc[0]:02x}{old_oc[1]:02x}{old_oc[2]:02x}"
+                        new_oc_hex = st.color_picker("Outer color", old_oc_hex, key=oc_key)
+                        new_oc = [int(new_oc_hex[i:i+2], 16) for i in (1, 3, 5)]
+                        old_ic = res["metadata"].get("inner_color", [0, 0, 0])
+                        old_ic_hex = f"#{old_ic[0]:02x}{old_ic[1]:02x}{old_ic[2]:02x}"
+                        new_ic_hex = st.color_picker("Inner color", old_ic_hex, key=ic_key)
+                        new_ic = [int(new_ic_hex[i:i+2], 16) for i in (1, 3, 5)]
+                        # Reload logo from assets
+                        _adj_logo = None
+                        _adj_logo_path = Path(__file__).resolve().parent / "assets" / "logo.png"
+                        if _adj_logo_path.exists():
+                            _adj_logo = _adj_logo_path.read_bytes()
                         if st.button(f"Update frame #{idx+1}", key=f"upd_frame_{idx}"):
                             cw = cm.get("width_cm", 50)
                             ch = cm.get("height_cm", 70)
@@ -639,15 +638,18 @@ with create_tab:
                                 reframed, new_sz = apply_frame_extension(
                                     res["original_image"],
                                     cw, ch,
-                                    frame_width_cm=new_fw,
-                                    fill_mode=new_fm_val,
-                                    fill_color=tuple(new_fc),
+                                    outer_width_cm=new_ow,
+                                    inner_width_cm=new_iw,
+                                    outer_color=tuple(new_oc),
+                                    inner_color=tuple(new_ic),
+                                    logo_bytes=_adj_logo,
                                 )
                                 res["image"] = reframed
                                 res["metadata"]["dimensions"] = list(new_sz)
-                                res["metadata"]["frame_width_cm"] = new_fw
-                                res["metadata"]["frame_fill_mode"] = new_fm_val
-                                res["metadata"]["frame_fill_color"] = new_fc
+                                res["metadata"]["outer_width_cm"] = new_ow
+                                res["metadata"]["inner_width_cm"] = new_iw
+                                res["metadata"]["outer_color"] = new_oc
+                                res["metadata"]["inner_color"] = new_ic
                                 st.success(f"Frame updated! New size: {new_sz[0]}x{new_sz[1]} px")
                                 st.rerun()
                             except (ValueError, OSError) as exc:

@@ -1,36 +1,50 @@
 """
 Frame extension service for Sketch Studio v3.
-Adds canvas-wrapping border on each side.
-Client can adjust width, color, and fill mode from the UI.
-Default color: gray (for canvas wrap look).
+Two-layer border: outer gray (2cm) + inner black (3cm) = 5cm total each side.
+Optional logo at top-centre of the outer gray border.
 """
 
 from io import BytesIO
+from pathlib import Path
 from PIL import Image
 
+# ── Logo ─────────────────────────────────────────────────────────────
+ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
+LOGO_PATH = ASSETS_DIR / "logo.png"
+
+
+def _load_logo(max_size_px: int = 300) -> Image.Image | None:
+    """Load logo from assets/logo.png, return RGBA Image or None."""
+    if not LOGO_PATH.exists():
+        return None
+    try:
+        logo = Image.open(LOGO_PATH).convert("RGBA")
+        logo.thumbnail((max_size_px, max_size_px), Image.Resampling.LANCZOS)
+        return logo
+    except (OSError, ValueError):
+        return None
+
+
+# ── Frame extension ──────────────────────────────────────────────────
 
 def apply_frame_extension(
     image_bytes: bytes,
     canvas_width_cm: float,
     canvas_height_cm: float,
-    frame_width_cm: float = 5.0,
-    fill_mode: str = "color",
-    fill_color: tuple = (192, 192, 192),
+    outer_width_cm: float = 2.0,
+    inner_width_cm: float = 3.0,
+    outer_color: tuple = (192, 192, 192),
+    inner_color: tuple = (0, 0, 0),
+    logo_bytes: bytes | None = None,
+    logo_at_top: bool = True,
 ) -> tuple[bytes, tuple[int, int]]:
     """
-    Extend the generated image by *frame_width_cm* on each side.
+    Extend image with a two-layer border:
+      outer (gray, 2cm) + inner (black, 3cm) = 5cm total each side.
+    Logo (if provided) is placed at top-centre of the outer band.
+    Falls back to assets/logo.png if no logo_bytes given.
 
-    Parameters
-    ----------
-    image_bytes : PNG bytes of the generated sketch.
-    canvas_width_cm, canvas_height_cm : physical canvas dimensions in cm.
-    frame_width_cm : how many cm to add on each side (default 5).
-    fill_mode : "color" for solid colour, "mirror" to mirror edge pixels.
-    fill_color : RGB tuple for the border fill when fill_mode="color".
-
-    Returns
-    -------
-    (png_bytes, (new_width, new_height))
+    Returns (png_bytes, (new_width, new_height)).
     """
     img = Image.open(BytesIO(image_bytes))
     if img.mode != "RGB":
@@ -40,37 +54,54 @@ def apply_frame_extension(
     if canvas_width_cm <= 0 or canvas_height_cm <= 0:
         raise ValueError("Canvas dimensions must be positive.")
 
+    total_cm = outer_width_cm + inner_width_cm
     ppc_x = w / canvas_width_cm
     ppc_y = h / canvas_height_cm
 
-    frame_px_x = round(frame_width_cm * ppc_x)
-    frame_px_y = round(frame_width_cm * ppc_y)
+    outer_px_x = round(outer_width_cm * ppc_x)
+    outer_px_y = round(outer_width_cm * ppc_y)
+    inner_px_x = round(inner_width_cm * ppc_x)
+    inner_px_y = round(inner_width_cm * ppc_y)
 
-    new_w = w + 2 * frame_px_x
-    new_h = h + 2 * frame_px_y
+    new_w = w + 2 * (outer_px_x + inner_px_x)
+    new_h = h + 2 * (outer_px_y + inner_px_y)
 
-    if fill_mode == "mirror":
-        canvas = Image.new("RGB", (new_w, new_h))
-        canvas.paste(img, (frame_px_x, frame_px_y))
-        top_strip = img.crop((0, 0, w, frame_px_y)).transpose(Image.FLIP_TOP_BOTTOM)
-        canvas.paste(top_strip, (frame_px_x, 0))
-        bot_strip = img.crop((0, h - frame_px_y, w, h)).transpose(Image.FLIP_TOP_BOTTOM)
-        canvas.paste(bot_strip, (frame_px_x, new_h - frame_px_y))
-        left_strip = img.crop((0, 0, frame_px_x, h)).transpose(Image.FLIP_LEFT_RIGHT)
-        canvas.paste(left_strip, (0, frame_px_y))
-        right_strip = img.crop((w - frame_px_x, 0, w, h)).transpose(Image.FLIP_LEFT_RIGHT)
-        canvas.paste(right_strip, (new_w - frame_px_x, frame_px_y))
-        corner_tl = img.crop((0, 0, frame_px_x, frame_px_y)).transpose(Image.FLIP_TOP_BOTTOM).transpose(Image.FLIP_LEFT_RIGHT)
-        canvas.paste(corner_tl, (0, 0))
-        corner_tr = img.crop((w - frame_px_x, 0, w, frame_px_y)).transpose(Image.FLIP_TOP_BOTTOM).transpose(Image.FLIP_LEFT_RIGHT)
-        canvas.paste(corner_tr, (new_w - frame_px_x, 0))
-        corner_bl = img.crop((0, h - frame_px_y, frame_px_x, h)).transpose(Image.FLIP_TOP_BOTTOM).transpose(Image.FLIP_LEFT_RIGHT)
-        canvas.paste(corner_bl, (0, new_h - frame_px_y))
-        corner_br = img.crop((w - frame_px_x, h - frame_px_y, w, h)).transpose(Image.FLIP_TOP_BOTTOM).transpose(Image.FLIP_LEFT_RIGHT)
-        canvas.paste(corner_br, (new_w - frame_px_x, new_h - frame_px_y))
-    else:
-        canvas = Image.new("RGB", (new_w, new_h), fill_color)
-        canvas.paste(img, (frame_px_x, frame_px_y))
+    # 1. Outer layer (gray)
+    canvas = Image.new("RGB", (new_w, new_h), outer_color)
+
+    # 2. Inner layer (black) — paste on top of outer
+    inner_left = outer_px_x
+    inner_top = outer_px_y
+    inner_w = new_w - 2 * outer_px_x
+    inner_h = new_h - 2 * outer_px_y
+    inner_layer = Image.new("RGB", (inner_w, inner_h), inner_color)
+    canvas.paste(inner_layer, (inner_left, inner_top))
+
+    # 3. Original image in centre
+    img_left = outer_px_x + inner_px_x
+    img_top = outer_px_y + inner_px_y
+    canvas.paste(img, (img_left, img_top))
+
+    # 4. Logo — top-centre of the outer (gray) band
+    logo = None
+    if logo_bytes is not None:
+        try:
+            logo = Image.open(BytesIO(logo_bytes)).convert("RGBA")
+        except (OSError, ValueError):
+            logo = None
+    if logo is None:
+        logo = _load_logo(max_size_px=int(new_w * 0.4))
+
+    if logo is not None:
+        # Logo size: 40% of total image width, max height = outer band * 3
+        max_logo_w = int(new_w * 0.4)
+        max_logo_h = max(int(outer_px_y * 2.5), 80)
+        logo.thumbnail((max_logo_w, max_logo_h), Image.Resampling.LANCZOS)
+        lx = (new_w - logo.width) // 2
+        ly = max(2, (outer_px_y - logo.height) // 2)
+        canvas_rgba = canvas.convert("RGBA")
+        canvas_rgba.paste(logo, (lx, ly), logo)
+        canvas = canvas_rgba.convert("RGB")
 
     out = BytesIO()
     canvas.save(out, "PNG")
@@ -82,11 +113,14 @@ def estimate_frame_pixels(
     canvas_height_cm: float,
     image_width_px: int,
     image_height_px: int,
-    frame_width_cm: float = 5.0,
-) -> tuple[int, int, int, int]:
-    """Return (frame_px_x, frame_px_y, new_w, new_h) for informational display."""
+    outer_width_cm: float = 2.0,
+    inner_width_cm: float = 3.0,
+) -> tuple[int, int, int, int, int, int]:
+    """Return (outer_px, inner_px, new_w, new_h) for display."""
     ppc_x = image_width_px / canvas_width_cm
     ppc_y = image_height_px / canvas_height_cm
-    fx = round(frame_width_cm * ppc_x)
-    fy = round(frame_width_cm * ppc_y)
-    return fx, fy, image_width_px + 2 * fx, image_height_px + 2 * fy
+    ox = round(outer_width_cm * ppc_x)
+    oy = round(outer_width_cm * ppc_y)
+    ix = round(inner_width_cm * ppc_x)
+    iy = round(inner_width_cm * ppc_y)
+    return ox, oy, ix, iy, image_width_px + 2 * (ox + ix), image_height_px + 2 * (oy + iy)

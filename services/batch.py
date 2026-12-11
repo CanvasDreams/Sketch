@@ -94,16 +94,19 @@ def process_batch(settings, provider, style_key, photos, refs, style_info,
                         result["image"],
                         canvas_info.get("width_cm", 50),
                         canvas_info.get("height_cm", 70),
-                        frame_width_cm=frame_config.get("frame_width_cm", 5.0),
-                        fill_mode=frame_config.get("fill_mode", "color"),
-                        fill_color=tuple(frame_config.get("fill_color", [192, 192, 192])),
+                        outer_width_cm=frame_config.get("outer_width_cm", 2.0),
+                        inner_width_cm=frame_config.get("inner_width_cm", 3.0),
+                        outer_color=tuple(frame_config.get("outer_color", [192, 192, 192])),
+                        inner_color=tuple(frame_config.get("inner_color", [0, 0, 0])),
+                        logo_bytes=frame_config.get("logo_bytes"),
                     )
                     result["image"] = framed
                     result["metadata"]["dimensions"] = list(new_size)
                     result["metadata"]["frame_applied"] = True
-                    result["metadata"]["frame_width_cm"] = frame_config.get("frame_width_cm", 5.0)
-                    result["metadata"]["frame_fill_mode"] = frame_config.get("fill_mode", "color")
-                    result["metadata"]["frame_fill_color"] = frame_config.get("fill_color", [192, 192, 192])
+                    result["metadata"]["outer_width_cm"] = frame_config.get("outer_width_cm", 2.0)
+                    result["metadata"]["inner_width_cm"] = frame_config.get("inner_width_cm", 3.0)
+                    result["metadata"]["outer_color"] = frame_config.get("outer_color", [192, 192, 192])
+                    result["metadata"]["inner_color"] = frame_config.get("inner_color", [0, 0, 0])
                 except (ValueError, OSError) as exc:
                     result["metadata"]["frame_applied"] = False
                     result["metadata"]["frame_error"] = str(exc)
